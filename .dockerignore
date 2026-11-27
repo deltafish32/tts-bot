@@ -1,0 +1,10 @@
+.env
+.venv
+cache
+data
+deploy
+scripts
+tests
+**/__pycache__
+*.wav
+*.mp3

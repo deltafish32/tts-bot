@@ -1,0 +1,9 @@
+# 기본(Edge TTS) 설치: uv pip install --python .venv/bin/python -r requirements.txt
+# MeloTTS(로컬 합성)도 쓰려면 requirements-melo.txt를 추가로 설치한다.
+discord.py[voice]==2.7.1
+# discord.py 2.7.1은 davey>=0.1.0만 요구하지만, 0.2.0은 commit 후 prepare_transition 호출이 필요해서
+# 암호화 세션이 끝내 준비되지 않는다 → 암호화 안 된 음성이 나가서 소리가 안 들린다. 0.1.x로 고정.
+davey==0.1.7
+# 비공식 API라 Microsoft 쪽 변경으로 막히면 이 패키지를 최신으로 올려야 한다.
+edge-tts==7.3.1
+python-dotenv==1.2.4
