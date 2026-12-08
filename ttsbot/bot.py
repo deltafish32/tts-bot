@@ -260,6 +260,23 @@ class TTSBot(discord.Client):
         if not self.player_for(guild).enqueue(requests):
             log.warning("[%s] 대기열이 가득 차서 메시지를 건너뜀", guild.name)
 
+    async def clear_stale_voice(self, guild: discord.Guild) -> None:
+        """재연결에 실패한 음성 연결이 남아 있으면 강제로 정리한다.
+
+        음성 연결이 끊긴 뒤 다시 붙지 못하면 guild.voice_client가 연결되지 않은 채로 남는다.
+        그대로 두면 connect()가 'Already connected'로 계속 실패하고,
+        disconnect(force=False)도 연결이 없다며 아무것도 하지 않는다.
+        """
+        vc = guild.voice_client
+        if vc is None or (isinstance(vc, discord.VoiceClient) and vc.is_connected()):
+            return
+        log.warning("[%s] 끊긴 음성 연결이 남아 있어 정리함", guild.name)
+        try:
+            await vc.disconnect(force=True)
+        except Exception:
+            log.exception("[%s] 끊긴 음성 연결 정리 실패", guild.name)
+        await self.drop_player(guild.id)
+
     async def auto_join(self, guild: discord.Guild, target: discord.VoiceChannel | discord.StageChannel) -> bool:
         """TTS 전용 채널에 글이 오면 글쓴이의 음성 채널로 들어간다. 연달아 와도 한 번만 들어간다."""
         lock = self._join_locks.setdefault(guild.id, asyncio.Lock())
@@ -277,6 +294,7 @@ class TTSBot(discord.Client):
                 return False
             t = time.perf_counter()
             try:
+                await self.clear_stale_voice(guild)
                 await target.connect(self_deaf=True)
             except Exception:
                 log.exception("[%s] %s 자동 입장 실패", guild.name, target.name)
@@ -369,6 +387,7 @@ class TTSBot(discord.Client):
                     if vc.channel != target:
                         await vc.move_to(target)
                 else:
+                    await self.clear_stale_voice(guild)
                     await target.connect(self_deaf=True)
             except Exception as e:
                 log.exception("[%s] 음성 채널 입장 실패", guild.name)
@@ -396,7 +415,7 @@ class TTSBot(discord.Client):
             if vc is None:
                 await interaction.response.send_message("음성 채널에 있지 않아요.", ephemeral=True)
                 return
-            await vc.disconnect(force=False)
+            await vc.disconnect(force=True)  # 끊긴 채 남은 연결도 정리되도록
             await self.drop_player(guild.id)
             await interaction.response.send_message("나갔어요.", ephemeral=True)
 
