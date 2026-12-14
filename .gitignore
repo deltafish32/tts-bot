@@ -13,6 +13,9 @@ cache/
 *.wav
 *.mp3
 
+# 로컬 Phonon 모델 (README의 명령으로 받는다. 받을 때 Hugging Face 약관 동의가 필요하다)
+models/
+
 # Python
 .venv/
 venv/

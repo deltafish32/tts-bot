@@ -1,9 +1,8 @@
-"""MeloTTS(로컬)·Edge 라우팅과 실패 시 대체를 실제 합성 없이 확인한다."""
+"""Phonon(로컬)·Edge 라우팅, 실패 시 대체, 속도·높낮이 필터를 실제 합성 없이 확인한다."""
 import asyncio
 from pathlib import Path
 
-from ttsbot.engine import RoutingEngine, SpeechRequest
-from ttsbot.textproc import sanitize_for_melo
+from ttsbot.engine import PhononEngine, RoutingEngine, SpeechRequest, tempo_pitch_filter
 
 
 class Recorder:
@@ -21,44 +20,61 @@ class Recorder:
         pass
 
 
-MELO = "melo-KR"
+PHONON = "phonon-ko"
 
 
 def run(engine, req, tmp_path):
     asyncio.run(engine.synthesize(req, tmp_path / "out"))
 
 
-def test_melo_voice_goes_to_melo(tmp_path):
-    edge, melo = Recorder(), Recorder()
-    r = RoutingEngine(edge, melo)
-    run(r, SpeechRequest("안녕", "ko", MELO), tmp_path)
-    assert melo.calls == [MELO] and edge.calls == []
-    assert r.ext_for(SpeechRequest("안녕", "ko", MELO)) == ".wav"
+def test_phonon_voice_goes_to_phonon(tmp_path):
+    edge, phonon = Recorder(), Recorder()
+    r = RoutingEngine(edge, phonon)
+    run(r, SpeechRequest("안녕", "ko", PHONON), tmp_path)
+    assert phonon.calls == [PHONON] and edge.calls == []
+    assert r.ext_for(SpeechRequest("안녕", "ko", PHONON)) == ".wav"
     run(r, SpeechRequest("hello", "en", "en-US-AvaMultilingualNeural"), tmp_path)
     assert edge.calls == ["en-US-AvaMultilingualNeural"]
 
 
-def test_melo_disabled_uses_sunhi(tmp_path):
+def test_phonon_disabled_uses_same_gender_edge_voice(tmp_path):
     edge = Recorder()
     r = RoutingEngine(edge, None)
-    run(r, SpeechRequest("안녕", "ko", MELO), tmp_path)
-    assert edge.calls == ["ko-KR-SunHiNeural"]
-    assert r.ext_for(SpeechRequest("안녕", "ko", MELO)) == ".mp3"
+    run(r, SpeechRequest("안녕", "ko", PHONON), tmp_path)
+    assert edge.calls == ["ko-KR-InJoonNeural"]
+    assert r.ext_for(SpeechRequest("안녕", "ko", PHONON)) == ".mp3"
 
 
-def test_melo_failure_falls_back_to_edge(tmp_path):
-    edge, melo = Recorder(), Recorder(fail=True)
-    r = RoutingEngine(edge, melo)
-    run(r, SpeechRequest("안녕", "ko", MELO), tmp_path)
-    assert melo.calls == [MELO] and edge.calls == ["ko-KR-SunHiNeural"]
+def test_phonon_failure_falls_back_to_edge(tmp_path):
+    edge, phonon = Recorder(), Recorder(fail=True)
+    r = RoutingEngine(edge, phonon)
+    run(r, SpeechRequest("안녕", "ko", PHONON), tmp_path)
+    assert phonon.calls == [PHONON] and edge.calls == ["ko-KR-InJoonNeural"]
 
 
-def test_sanitize_for_melo():
-    # MeloTTS는 이 목록 밖의 기호에서 KeyError로 죽었다 (실제로 ';'에서 발생).
-    assert sanitize_for_melo("밥 먹었어; 너는?") == "밥 먹었어, 너는?"
-    assert sanitize_for_melo("10% 할인 & 무료배송") == "10 퍼센트 할인 앤 무료배송"
-    assert sanitize_for_melo('그는 "좋아"라고 했다 (진짜)') == "그는 좋아라고 했다 진짜"
-    weird = "".join(chr(c) for c in range(0x21, 0x7F)) + " 한글 「」『』〜×÷°₩ 音楽"
-    allowed = set("!?…,.'- ")
-    out = sanitize_for_melo(weird)
-    assert all("가" <= ch <= "힣" or (ch.isascii() and ch.isalnum()) or ch in allowed for ch in out), out
+def _tempos(f: str) -> float:
+    out = 1.0
+    for part in f.split(","):
+        if part.startswith("atempo="):
+            t = float(part.split("=")[1])
+            assert 0.5 <= t <= 2.0, f  # atempo 한 단계가 받는 범위
+            out *= t
+    return out
+
+
+def test_tempo_pitch_filter():
+    sr, f0 = 24000, PhononEngine.BASE_F0
+    assert tempo_pitch_filter(0, 0, sr, f0) is None
+    assert tempo_pitch_filter(100, 0, sr, f0) == "atempo=2.0000"
+    assert tempo_pitch_filter(-50, 0, sr, f0) == "atempo=0.5000"
+    # 높낮이만 바꾸면 asetrate로 올린 만큼 atempo로 길이를 되돌린다.
+    f = tempo_pitch_filter(0, 50, sr, f0)
+    ratio = (f0 + 50) / f0
+    assert f.startswith(f"asetrate={round(sr * ratio)},aresample={sr},")
+    assert abs(_tempos(f) * ratio - 1) < 1e-3
+    # 범위 양 끝 조합에서도 atempo 각 단계가 0.5~2.0 안이고 전체 속도가 맞는다.
+    for rate in (-50, 0, 100):
+        for pitch in (-50, 50):
+            f = tempo_pitch_filter(rate, pitch, sr, f0)
+            ratio = (f0 + pitch) / f0
+            assert abs(_tempos(f) * ratio - (1 + rate / 100)) < 1e-3, f

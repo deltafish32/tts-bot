@@ -1,4 +1,4 @@
-"""Edge TTS 합성, 음성 캐시, 합성 작업 관리.
+"""Edge TTS·Phonon 합성, 음성 캐시, 합성 작업 관리.
 
 Edge TTS는 Microsoft Edge 읽어주기 기능의 비공식 API다. 빠르고 가볍지만 인터넷이 필요하고,
 Microsoft 쪽 변경으로 막히면 edge-tts 패키지를 최신으로 올려야 한다.
@@ -92,92 +92,133 @@ class EdgeEngine:
         raise last
 
 
-class MeloEngine:
-    """로컬 MeloTTS 한국어 합성. 인터넷이 필요 없고 속도가 일정하지만, RAM을 약 2.5GB 쓰고
-    짧은 문장도 1.3~1.6초 걸린다 (4코어 실측). 전용 스레드 하나에서 순서대로 합성한다."""
+def tempo_pitch_filter(rate: int, pitch: int, sample_rate: int, base_f0: float) -> str | None:
+    """속도(%)·높낮이(Hz) 설정을 FFmpeg 오디오 필터로 바꾼다. 둘 다 0이면 None.
+
+    높낮이는 재생 속도를 바꿔(asetrate) 음높이를 옮긴 뒤 atempo로 길이를 되돌린다.
+    atempo 한 단계는 0.5~2.0배만 받으므로 범위를 넘으면 여러 단계로 나눈다.
+    """
+    speed = max(0.5, 1 + rate / 100)
+    ratio = max(0.5, (base_f0 + pitch) / base_f0)
+    if speed == 1 and ratio == 1:
+        return None
+    parts: list[str] = []
+    if ratio != 1:
+        parts += [f"asetrate={round(sample_rate * ratio)}", f"aresample={sample_rate}"]
+    tempo = speed / ratio
+    while tempo < 0.5:
+        parts.append("atempo=0.5")
+        tempo /= 0.5
+    while tempo > 2.0:
+        parts.append("atempo=2.0")
+        tempo /= 2.0
+    if abs(tempo - 1) > 1e-4:
+        parts.append(f"atempo={tempo:.4f}")
+    return ",".join(parts)
+
+
+class PhononEngine:
+    """로컬 Phonon(gradium/phonon-40m-ko) 한국어 합성. 인터넷 없이 돌고, 4코어 N300에서
+    짧은 문장 0.4초 안팎·RAM 약 350MB (실측). 전용 스레드 하나에서 순서대로 합성한다.
+
+    이 모델은 duration_delta 조건으로 속도가 거의 바뀌지 않아서 (실측), 속도·높낮이는
+    합성 뒤 FFmpeg 필터로 바꾼다.
+    """
 
     ext = ".wav"
+    # 기본 목소리의 음높이 중앙값(실측 135~151Hz). 높낮이(Hz) 설정을 비율로 바꿀 때 쓴다.
+    BASE_F0 = 140.0
 
-    def __init__(self, threads: int = 4):
+    def __init__(self, model: str, threads: int = 2):
         import concurrent.futures
 
-        import soundfile
-        import torch
-        from melo.api import TTS
+        import ptts
 
-        self._soundfile = soundfile
-        # 8스레드는 호스트와 코어를 다퉈 오히려 느려졌다 (실측). 기본 4.
-        torch.set_num_threads(threads)
+        # 단일 스트림은 2스레드가 1·4스레드보다 빨랐다 (실측). 모델을 불러오기 전에 정해야 한다.
+        ptts.set_num_threads(threads)
         t = time.perf_counter()
-        self.model = TTS(language="KR", device="cpu")
-        self.speaker_id = next(iter(self.model.hps.data.spk2id.values()))
-        self.sample_rate = self.model.hps.data.sampling_rate
-        # 첫 합성은 지연 로딩 때문에 20초 가까이 걸리므로 미리 한 번 돌린다.
-        self.model.tts_to_file("준비 완료.", self.speaker_id, None, quiet=True)
-        log.info("MeloTTS 준비 %.1f초", time.perf_counter() - t)
-        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="melo")
+        self.tts = ptts.TTS(model, lang="ko", quant="q8")
+        self.sample_rate = self.tts.sample_rate
+        self.tts.synth("준비 완료.")  # 첫 합성은 느리므로 미리 한 번 돌린다
+        log.info("Phonon 준비 %.1f초 (%s, 스레드 %d)", time.perf_counter() - t, model, threads)
+        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="phonon")
 
-    def _synthesize_sync(self, text: str, speed: float, path: Path) -> None:
-        audio = self.model.tts_to_file(text, self.speaker_id, None, speed=speed, quiet=True)
-        # .part 임시 이름으로 쓰기도 하므로 형식을 확장자로 추론하지 않게 지정한다.
-        self._soundfile.write(str(path), audio, self.sample_rate, format="WAV", subtype="PCM_16")
+    async def _run_ffmpeg(self, src: Path, dst: Path, audio_filter: str) -> None:
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-af", audio_filter, "-f", "wav", str(dst),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            _, err = await proc.communicate()
+        except asyncio.CancelledError:
+            proc.kill()
+            raise
+        if proc.returncode != 0:
+            raise RuntimeError(f"FFmpeg 실패({proc.returncode}): {err.decode(errors='replace').strip()[:200]}")
 
     async def synthesize(self, req: SpeechRequest, path: Path) -> None:
-        from .textproc import sanitize_for_melo
-
-        text = sanitize_for_melo(req.text)
-        if not text:
-            raise ValueError("MeloTTS로 읽을 수 있는 글자가 없습니다")
-        speed = max(0.5, 1 + req.rate / 100)  # 높낮이(pitch)는 MeloTTS에서 지원하지 않는다
-        fut = asyncio.get_running_loop().run_in_executor(self._executor, self._synthesize_sync, text, speed, path)
+        audio_filter = tempo_pitch_filter(req.rate, req.pitch, self.sample_rate, self.BASE_F0)
+        raw = path if audio_filter is None else path.with_name(f"{path.name}.raw")
+        # save()는 확장자와 상관없이 16비트 모노 WAV를 쓴다 (.part 임시 이름도 그대로 된다).
+        fut = asyncio.get_running_loop().run_in_executor(self._executor, self.tts.save, str(raw), req.text)
         try:
             await asyncio.shield(fut)
         except asyncio.CancelledError:
             # 스레드 작업은 중간에 멈출 수 없으니, 끝나면 파일만 지운다.
-            fut.add_done_callback(lambda _: path.unlink(missing_ok=True))
+            fut.add_done_callback(lambda _: raw.unlink(missing_ok=True))
             raise
+        if audio_filter is None:
+            return
+        try:
+            await self._run_ffmpeg(raw, path, audio_filter)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        finally:
+            raw.unlink(missing_ok=True)
 
     def close(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
 
 
 class RoutingEngine:
-    """목소리에 따라 MeloTTS 또는 Edge TTS로 보낸다. MeloTTS가 꺼져 있거나 실패하면 Edge(선희)로."""
+    """목소리에 따라 Phonon(로컬) 또는 Edge TTS로 보낸다. Phonon이 꺼져 있거나 실패하면 Edge로."""
 
     concurrency = EdgeEngine.concurrency
 
-    def __init__(self, edge: EdgeEngine, melo: MeloEngine | None = None):
+    def __init__(self, edge: EdgeEngine, phonon: PhononEngine | None = None):
         self.edge = edge
-        self.melo = melo
+        self.phonon = phonon
 
-    def _uses_melo(self, req: SpeechRequest) -> bool:
-        return self.melo is not None and voices.is_melo(req.voice)
+    def _uses_phonon(self, req: SpeechRequest) -> bool:
+        return self.phonon is not None and voices.is_phonon(req.voice)
 
     def ext_for(self, req: SpeechRequest) -> str:
-        return MeloEngine.ext if self._uses_melo(req) else EdgeEngine.ext
+        return PhononEngine.ext if self._uses_phonon(req) else EdgeEngine.ext
 
     def _edge_substitute(self, req: SpeechRequest) -> SpeechRequest:
-        if not voices.is_melo(req.voice):
+        if not voices.is_phonon(req.voice):
             return req
-        return SpeechRequest(req.text, req.lang, voices.fallback_for(req.voice) or "ko-KR-SunHiNeural", req.rate, req.pitch)
+        return SpeechRequest(req.text, req.lang, voices.edge_substitute(req.voice), req.rate, req.pitch)
 
     async def synthesize(self, req: SpeechRequest, path: Path) -> None:
-        if self._uses_melo(req):
-            assert self.melo is not None
+        if self._uses_phonon(req):
+            assert self.phonon is not None
             try:
-                await self.melo.synthesize(req, path)
+                await self.phonon.synthesize(req, path)
                 return
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 path.unlink(missing_ok=True)
-                log.warning("MeloTTS 실패, Edge로 대신 읽음: %s: %s", type(e).__name__, e)
+                log.warning("Phonon 실패, Edge로 대신 읽음: %s: %s", type(e).__name__, e)
             # Edge 결과는 mp3지만 FFmpeg가 내용을 보고 읽으므로 확장자가 달라도 재생된다.
         await self.edge.synthesize(self._edge_substitute(req), path)
 
     def close(self) -> None:
-        if self.melo:
-            self.melo.close()
+        if self.phonon:
+            self.phonon.close()
 
 
 class AudioCache:

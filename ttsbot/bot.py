@@ -23,7 +23,7 @@ from discord import app_commands
 from . import voices
 from .config import Config
 from .db import PITCH_RANGE, RATE_RANGE, SettingsDB, UserSettings
-from .engine import AudioCache, EdgeEngine, MeloEngine, RoutingEngine, SpeechRequest, Synthesizer
+from .engine import AudioCache, EdgeEngine, PhononEngine, RoutingEngine, SpeechRequest, Synthesizer
 from .player import GuildPlayer
 from .textproc import Segment, prepare
 
@@ -112,14 +112,13 @@ class TTSBot(discord.Client):
 
     async def setup_hook(self) -> None:
         edge = EdgeEngine(self.cfg.edge_timeout)
-        melo = None
-        if self.cfg.melo_enabled:
-            log.info("MeloTTS 불러오는 중... (20초 안팎)")
+        phonon = None
+        if self.cfg.phonon_enabled:
             try:
-                melo = await asyncio.to_thread(MeloEngine, self.cfg.melo_threads)
+                phonon = await asyncio.to_thread(PhononEngine, self.cfg.phonon_model, self.cfg.phonon_threads)
             except Exception:
-                log.exception("MeloTTS를 불러오지 못했습니다. 멜로 목소리는 선희(Edge)로 대신 읽습니다.")
-        self.engine = RoutingEngine(edge, melo)
+                log.exception("Phonon을 불러오지 못했습니다. 포논 목소리는 인준(Edge)으로 대신 읽습니다.")
+        self.engine = RoutingEngine(edge, phonon)
         cache = AudioCache(self.cfg.cache_dir, self.cfg.cache_max_chars, self.cfg.cache_max_files)
         self.synth = Synthesizer(self.engine, cache, self.cfg.data_dir / "tmp")
         await self._check_edge(edge)
@@ -442,7 +441,7 @@ class TTSBot(discord.Client):
         @app_commands.rename(voice="목소리")
         @app_commands.describe(voice="한국어 목소리")
         @app_commands.choices(
-            voice=[app_commands.Choice(name=v.label, value=v.id) for v in voices.korean_choices(self.cfg.melo_enabled)]
+            voice=[app_commands.Choice(name=v.label, value=v.id) for v in voices.korean_choices(self.cfg.phonon_enabled)]
         )
         async def set_voice(interaction: discord.Interaction, voice: app_commands.Choice[str]) -> None:
             self.db.set_voice(interaction.user.id, "ko", voice.value)

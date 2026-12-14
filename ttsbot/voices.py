@@ -49,19 +49,20 @@ VOICES: dict[str, list[Voice]] = {
         _v("zh-TW-YunJheNeural", "윈저 (남, 대만)", "M", "zh"),
     ],
 }
-# 로컬 MeloTTS 한국어 화자(1명). MELO_ENABLED=true일 때만 고를 수 있다.
-# 피치 실측 184~204Hz로 SunHi(229Hz)와 같은 여성 음역.
-MELO_VOICE = _v("melo-KR", "멜로 (여, 로컬 합성 · 속도 일정)", "F", "ko")
+# 로컬 Phonon 한국어 목소리(1개). PHONON_ENABLED=true일 때만 고를 수 있다.
+# 음높이 실측 중앙값 135~151Hz로 남성 음역 (선희 약 210Hz).
+PHONON_VOICE = _v("phonon-ko", "포논 (남, 로컬 합성)", "M", "ko")
 BY_ID: dict[str, Voice] = {v.id: v for vs in VOICES.values() for v in vs}
-BY_ID[MELO_VOICE.id] = MELO_VOICE
+BY_ID[PHONON_VOICE.id] = PHONON_VOICE
 
 
-def is_melo(voice_id: str) -> bool:
-    return voice_id == MELO_VOICE.id
+def is_phonon(voice_id: str) -> bool:
+    return voice_id == PHONON_VOICE.id
 
 
-def korean_choices(melo_enabled: bool) -> list[Voice]:
-    return VOICES["ko"] + ([MELO_VOICE] if melo_enabled else [])
+def korean_choices(phonon_enabled: bool) -> list[Voice]:
+    return VOICES["ko"] + ([PHONON_VOICE] if phonon_enabled else [])
+
 
 # 한국어 목소리의 성별에 맞춰 다른 언어 목소리를 자동으로 고른다.
 DEFAULT_BY_GENDER = {
@@ -97,9 +98,14 @@ def resolve(lang: str, ko_voice: str, overrides: dict[str, str | None]) -> str:
     return DEFAULT_BY_GENDER[gender][lang]
 
 
+def edge_substitute(voice_id: str) -> str:
+    """Phonon이 꺼져 있거나 실패했을 때 대신 읽을, 성별이 같은 Edge 한국어 목소리."""
+    return DEFAULT_BY_GENDER[BY_ID[voice_id].gender]["ko"]
+
+
 def fallback_for(voice_id: str) -> str | None:
-    if is_melo(voice_id):
-        return "ko-KR-SunHiNeural"  # MeloTTS가 꺼져 있거나 실패하면 같은 여성 한국어 목소리로
+    if is_phonon(voice_id):
+        return edge_substitute(voice_id)
     gender = BY_ID[voice_id].gender if voice_id in BY_ID else "F"
     fb = FALLBACK_BY_GENDER[gender]
     return None if fb == voice_id else fb

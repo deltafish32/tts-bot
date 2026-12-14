@@ -9,7 +9,7 @@ def segs(text, **kw):
 
 
 def test_jamo_is_converted_to_syllables():
-    # Edge TTS는 낱자모만 있으면 음성을 돌려주지 않는다 (MeloTTS는 KeyError로 죽었다).
+    # Edge TTS는 낱자모만 있으면 음성을 돌려주지 않는다.
     assert normalize("ㅋㅋㅋㅋㅋㅋ") == "크크크"
     assert normalize("ㅎㅇ") == "하이"
     assert normalize("ㅇㅋ 알겠어") == "오케이 알겠어"

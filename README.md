@@ -1,7 +1,7 @@
 # tts-bot
 
 디스코드 텍스트 채널의 메시지를 음성 채널에서 읽어 주는 한국어 TTS 봇입니다.
-기본 엔진은 [edge-tts](https://github.com/rany2/edge-tts)(Microsoft Edge 온라인 음성)이고, 원하면 인터넷 없이 도는 로컬 [MeloTTS](https://github.com/myshell-ai/MeloTTS)를 함께 쓸 수 있습니다.
+기본 엔진은 [edge-tts](https://github.com/rany2/edge-tts)(Microsoft Edge 온라인 음성)이고, 원하면 인터넷 없이 도는 로컬 [Phonon](https://huggingface.co/gradium/phonon-40m-ko)(`gradium/phonon-40m-ko`) 목소리를 함께 쓸 수 있습니다.
 
 ## 기능
 
@@ -54,11 +54,7 @@ docker compose up -d --build
 
 로그는 `docker compose logs -f`로 봅니다. 설정은 `./data`, 음성 캐시는 `./cache`에 저장되며 컨테이너는 uid 1000으로 돌아가므로 두 폴더에 쓰기 권한이 있어야 합니다.
 
-MeloTTS를 포함하려면 이미지를 따로 빌드하고 `.env`에 `MELO_ENABLED=true`를 넣습니다. 이미지가 수 GB로 커지고 RAM을 약 2.5GB 더 씁니다.
-
-```bash
-WITH_MELO=true docker compose up -d --build
-```
+로컬 Phonon 목소리를 쓰려면 아래 [로컬 목소리](#로컬-목소리-phonon)를 먼저 따라 합니다. 모델은 이미지에 넣지 않고 `./models`를 읽기 전용으로 붙입니다.
 
 ### 직접 실행
 
@@ -70,7 +66,21 @@ python3.11 -m venv .venv
 .venv/bin/python -m ttsbot
 ```
 
-MeloTTS를 쓰려면 `requirements-melo.txt`를 추가로 설치합니다.
+## 로컬 목소리 (Phonon)
+
+`/목소리`에 '포논 (남, 로컬 합성)'을 추가합니다. 인터넷 없이 돌고, i3-N300(4코어)에서 짧은 문장을 0.4초 안팎에 합성하며 RAM을 약 350MB 더 씁니다. 속도·높낮이 설정은 합성 뒤 FFmpeg로 적용합니다. 실패하면 인준(Edge)으로 대신 읽습니다.
+
+1. [모델 페이지](https://huggingface.co/gradium/phonon-40m-ko)에서 로그인하고 약관에 동의합니다. 모델 라이선스는 **CC BY-NC 4.0(비상업)** 입니다.
+2. 이 서버에서 `hf auth login`(Read 토큰)으로 로그인한 뒤 필요한 파일 4개(약 75MB)를 받습니다. `hf`는 `pip install huggingface_hub`로 설치합니다.
+
+   ```bash
+   hf download gradium/phonon-40m-ko model.q8.gguf default-voice.safetensors tokenizer.json config.json \
+     --revision 465cbb073b089036a411a2b4884be569ef59cc3d --local-dir models/phonon-40m-ko
+   ```
+
+3. `.env`에 `PHONON_ENABLED=true`를 넣고 봇을 다시 시작합니다.
+
+리눅스 x86_64용 `ptts` 패키지는 AVX2·FMA·F16C를 지원하는 CPU에서만 돌아갑니다.
 
 ## 테스트
 
@@ -79,7 +89,7 @@ MeloTTS를 쓰려면 `requirements-melo.txt`를 추가로 설치합니다.
 .venv/bin/python -m pytest
 ```
 
-`scripts/`에는 MeloTTS 합성 속도를 재는 벤치마크·프로파일링 스크립트가 있습니다.
+`scripts/bench_phonon.py`는 Phonon 합성 속도와 메모리를 잽니다.
 
 ## 참고
 
@@ -88,4 +98,4 @@ MeloTTS를 쓰려면 `requirements-melo.txt`를 추가로 설치합니다.
 
 ## 라이선스
 
-[MIT](LICENSE). 의존 패키지는 각자의 라이선스를 따릅니다 (edge-tts: LGPL-3.0, MeloTTS: MIT, discord.py: MIT).
+[MIT](LICENSE). 의존 패키지는 각자의 라이선스를 따릅니다 (edge-tts: LGPL-3.0, ptts: MIT/Apache-2.0, discord.py: MIT). 로컬 Phonon 모델(`gradium/phonon-40m-ko`)은 CC BY-NC 4.0이라 상업적으로 쓸 수 없습니다.

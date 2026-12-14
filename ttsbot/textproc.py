@@ -91,24 +91,6 @@ CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 JUNGSEONG_EU = 18  # 'ㅡ'
 
 
-# MeloTTS 한국어는 문장부호 변환이 꺼져 있어서 아래 목록 밖의 기호(; : " ( 등)를 만나면 KeyError로 죽는다.
-MELO_SYMBOL_WORDS = {"%": " 퍼센트 ", "&": " 앤 ", "+": " 플러스 ", "=": " 는 ", "@": " 골뱅이 "}
-MELO_TO_COMMA_RE = re.compile(r"[;:·/|]+")
-MELO_QUOTE_RE = re.compile(r"[\"“”‘’`´]")
-MELO_UNSUPPORTED_RE = re.compile(r"[^가-힣A-Za-z0-9 \n!?…,.'\-]")
-
-
-def sanitize_for_melo(text: str) -> str:
-    """한글 음절, 영문, 숫자, 공백과 MeloTTS가 아는 문장부호만 남긴다."""
-    text = text.replace("...", "…")
-    for sym, word in MELO_SYMBOL_WORDS.items():
-        text = text.replace(sym, word)
-    text = MELO_TO_COMMA_RE.sub(", ", text)
-    text = MELO_QUOTE_RE.sub("", text)
-    text = MELO_UNSUPPORTED_RE.sub(" ", text)
-    return SPACE_RE.sub(" ", text).strip()
-
-
 @dataclass(frozen=True)
 class Segment:
     text: str

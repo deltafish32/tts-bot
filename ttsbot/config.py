@@ -29,6 +29,15 @@ def _path(name: str, default: str) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
+def _model(name: str, default: str) -> str:
+    """hf:// 주소는 그대로, 폴더 경로는 프로젝트 폴더 기준 절대 경로로."""
+    value = os.environ.get(name, "").strip() or default
+    if value.startswith("hf://"):
+        return value
+    p = Path(value)
+    return str(p if p.is_absolute() else ROOT / p)
+
+
 @dataclass(frozen=True)
 class Config:
     discord_token: str
@@ -36,8 +45,9 @@ class Config:
     default_voice: str  # 목소리를 고르지 않은 사용자의 한국어 목소리
     han_default_lang: str  # 한자만 있는 짧은 글의 기본 언어 (서버별로 바꿀 수 있음)
     edge_timeout: float
-    melo_enabled: bool  # 로컬 MeloTTS를 한국어 목소리 선택지에 넣을지 (RAM 약 2.5GB, 시작 +20초)
-    melo_threads: int
+    phonon_enabled: bool  # 로컬 Phonon을 한국어 목소리 선택지에 넣을지
+    phonon_model: str  # 모델 폴더 경로 또는 hf://owner/name[@revision]
+    phonon_threads: int
     max_chars: int
     max_queue: int
     ignore_prefix: str
@@ -64,8 +74,9 @@ class Config:
             default_voice=default_voice,
             han_default_lang=han,
             edge_timeout=float(os.environ.get("EDGE_TIMEOUT", "10")),
-            melo_enabled=os.environ.get("MELO_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"},
-            melo_threads=int(os.environ.get("MELO_THREADS", "4")),
+            phonon_enabled=os.environ.get("PHONON_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"},
+            phonon_model=_model("PHONON_MODEL", "models/phonon-40m-ko"),
+            phonon_threads=int(os.environ.get("PHONON_THREADS", "2")),
             max_chars=int(os.environ.get("MAX_CHARS", "200")),
             max_queue=int(os.environ.get("MAX_QUEUE", "30")),
             ignore_prefix=os.environ.get("IGNORE_PREFIX", ";"),
