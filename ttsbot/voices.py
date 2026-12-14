@@ -49,19 +49,31 @@ VOICES: dict[str, list[Voice]] = {
         _v("zh-TW-YunJheNeural", "윈저 (남, 대만)", "M", "zh"),
     ],
 }
-# 로컬 Phonon 한국어 목소리(1개). PHONON_ENABLED=true일 때만 고를 수 있다.
-# 음높이 실측 중앙값 135~151Hz로 남성 음역 (선희 약 210Hz).
-PHONON_VOICE = _v("phonon-ko", "포논 (남, 로컬 합성)", "M", "ko")
+# 로컬 Phonon 한국어 목소리. PHONON_ENABLED=true일 때만 고를 수 있다.
+# 값은 gradium/phonon-voices 카탈로그의 voice_id(목소리 파일 이름). None은 모델에 든 기본 목소리.
+# 성별은 카탈로그 표기를 따랐다. 음높이 실측 중앙값: 기본 140~160Hz, 예린·미진·혜선 약 245Hz,
+# 현우 178Hz, 진우 155Hz, 경민 202Hz.
+PHONON: list[tuple[Voice, str | None]] = [
+    (_v("phonon-ko", "포논 (남, 로컬)", "M", "ko"), None),
+    (_v("phonon-yerin", "예린 (여, 로컬)", "F", "ko"), "m53CDWnTOObw46D8"),
+    (_v("phonon-mijin", "미진 (여, 로컬)", "F", "ko"), "H0WjBRkRqKpzxPh5"),
+    (_v("phonon-hyesun", "혜선 (여, 로컬)", "F", "ko"), "HCTEsoihszkrGi2w"),
+    (_v("phonon-hyunwoo", "현우 (남, 로컬)", "M", "ko"), "6IV9sp4Tw1mEQxLL"),
+    (_v("phonon-jinwoo", "진우 (남, 로컬)", "M", "ko"), "aQtjZAz2UFAnBlsT"),
+    (_v("phonon-kyungmin", "경민 (남, 로컬)", "M", "ko"), "QXVwBfAKlTCQJyrp"),
+]
+PHONON_VOICES = [v for v, _ in PHONON]
+PHONON_EMBEDDINGS: dict[str, str | None] = {v.id: emb for v, emb in PHONON}
 BY_ID: dict[str, Voice] = {v.id: v for vs in VOICES.values() for v in vs}
-BY_ID[PHONON_VOICE.id] = PHONON_VOICE
+BY_ID.update({v.id: v for v in PHONON_VOICES})
 
 
 def is_phonon(voice_id: str) -> bool:
-    return voice_id == PHONON_VOICE.id
+    return voice_id in PHONON_EMBEDDINGS
 
 
 def korean_choices(phonon_enabled: bool) -> list[Voice]:
-    return VOICES["ko"] + ([PHONON_VOICE] if phonon_enabled else [])
+    return VOICES["ko"] + (PHONON_VOICES if phonon_enabled else [])
 
 
 # 한국어 목소리의 성별에 맞춰 다른 언어 목소리를 자동으로 고른다.

@@ -78,3 +78,29 @@ def test_tempo_pitch_filter():
             f = tempo_pitch_filter(rate, pitch, sr, f0)
             ratio = (f0 + pitch) / f0
             assert abs(_tempos(f) * ratio - (1 + rate / 100)) < 1e-3, f
+
+
+def test_phonon_voices_registry():
+    from ttsbot import voices
+
+    ids = [v.id for v in voices.PHONON_VOICES]
+    assert len(ids) == len(set(ids)) == 7
+    assert all(voices.is_phonon(i) and voices.is_known(i, "ko") for i in ids)
+    # 디스코드 선택지는 25개까지
+    assert len(voices.korean_choices(True)) <= 25
+    assert voices.korean_choices(False) == voices.VOICES["ko"]
+    # 카탈로그 목소리 파일 이름은 서로 달라야 한다
+    files = [e for e in voices.PHONON_EMBEDDINGS.values() if e]
+    assert len(files) == len(set(files)) == 6
+
+
+def test_phonon_female_voice_falls_back_to_female_edge(tmp_path):
+    from ttsbot import voices
+
+    edge = Recorder()
+    r = RoutingEngine(edge, None)
+    run(r, SpeechRequest("안녕", "ko", "phonon-yerin"), tmp_path)
+    assert edge.calls == ["ko-KR-SunHiNeural"]
+    # 외국어는 한국어 목소리 성별을 따른다
+    assert voices.resolve("en", "phonon-mijin", {}) == "en-US-AvaMultilingualNeural"
+    assert voices.resolve("en", "phonon-jinwoo", {}) == "en-US-AndrewMultilingualNeural"

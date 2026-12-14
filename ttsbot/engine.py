@@ -6,6 +6,7 @@ Microsoft 쪽 변경으로 막히면 edge-tts 패키지를 최신으로 올려�
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import logging
 import os
@@ -120,6 +121,7 @@ def tempo_pitch_filter(rate: int, pitch: int, sample_rate: int, base_f0: float) 
 class PhononEngine:
     """로컬 Phonon(gradium/phonon-40m-ko) 한국어 합성. 인터넷 없이 돌고, 4코어 N300에서
     짧은 문장 0.4초 안팎·RAM 약 350MB (실측). 전용 스레드 하나에서 순서대로 합성한다.
+    목소리는 모델 기본 목소리와 gradium/phonon-voices 카탈로그의 한국어 목소리 6개.
 
     이 모델은 duration_delta 조건으로 속도가 거의 바뀌지 않아서 (실측), 속도·높낮이는
     합성 뒤 FFmpeg 필터로 바꾼다.
@@ -129,7 +131,7 @@ class PhononEngine:
     # 기본 목소리의 음높이 중앙값(실측 135~151Hz). 높낮이(Hz) 설정을 비율로 바꿀 때 쓴다.
     BASE_F0 = 140.0
 
-    def __init__(self, model: str, threads: int = 2):
+    def __init__(self, model: str, threads: int = 2, voices_dir: Path | None = None):
         import concurrent.futures
 
         import ptts
@@ -139,8 +141,23 @@ class PhononEngine:
         t = time.perf_counter()
         self.tts = ptts.TTS(model, lang="ko", quant="q8")
         self.sample_rate = self.tts.sample_rate
+        # 카탈로그 목소리는 로컬 파일로 등록한다 (인터넷에서 찾지 않게). 파일이 없으면 그 목소리만 Edge로 대신 읽는다.
+        self.loaded: set[str] = set()
+        for voice_id, embedding in voices.PHONON_EMBEDDINGS.items():
+            if embedding is None:
+                self.loaded.add(voice_id)
+                continue
+            path = voices_dir / f"{embedding}.safetensors" if voices_dir else None
+            if path is None or not path.is_file():
+                log.warning("Phonon 목소리 파일이 없습니다: %s (%s)", voices.label(voice_id), path)
+                continue
+            self.tts.add_voice(voice_id, str(path))
+            self.loaded.add(voice_id)
         self.tts.synth("준비 완료.")  # 첫 합성은 느리므로 미리 한 번 돌린다
-        log.info("Phonon 준비 %.1f초 (%s, 스레드 %d)", time.perf_counter() - t, model, threads)
+        log.info(
+            "Phonon 준비 %.1f초 (%s, 스레드 %d, 목소리 %d/%d개)",
+            time.perf_counter() - t, model, threads, len(self.loaded), len(voices.PHONON_EMBEDDINGS),
+        )
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="phonon")
 
     async def _run_ffmpeg(self, src: Path, dst: Path, audio_filter: str) -> None:
@@ -158,10 +175,16 @@ class PhononEngine:
             raise RuntimeError(f"FFmpeg 실패({proc.returncode}): {err.decode(errors='replace').strip()[:200]}")
 
     async def synthesize(self, req: SpeechRequest, path: Path) -> None:
+        if req.voice not in self.loaded:
+            raise LookupError(f"불러오지 못한 Phonon 목소리: {req.voice}")
+        # 기본 목소리는 이름 없이, 카탈로그 목소리는 등록한 이름(목소리 id)으로 부른다.
+        voice = None if voices.PHONON_EMBEDDINGS[req.voice] is None else req.voice
         audio_filter = tempo_pitch_filter(req.rate, req.pitch, self.sample_rate, self.BASE_F0)
         raw = path if audio_filter is None else path.with_name(f"{path.name}.raw")
         # save()는 확장자와 상관없이 16비트 모노 WAV를 쓴다 (.part 임시 이름도 그대로 된다).
-        fut = asyncio.get_running_loop().run_in_executor(self._executor, self.tts.save, str(raw), req.text)
+        fut = asyncio.get_running_loop().run_in_executor(
+            self._executor, functools.partial(self.tts.save, str(raw), req.text, voice=voice)
+        )
         try:
             await asyncio.shield(fut)
         except asyncio.CancelledError:

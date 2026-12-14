@@ -48,6 +48,7 @@ class Config:
     phonon_enabled: bool  # 로컬 Phonon을 한국어 목소리 선택지에 넣을지
     phonon_model: str  # 모델 폴더 경로 또는 hf://owner/name[@revision]
     phonon_threads: int
+    phonon_voices_dir: Path  # 카탈로그 목소리 파일(<voice_id>.safetensors) 폴더
     max_chars: int
     max_queue: int
     ignore_prefix: str
@@ -77,6 +78,7 @@ class Config:
             phonon_enabled=os.environ.get("PHONON_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"},
             phonon_model=_model("PHONON_MODEL", "models/phonon-40m-ko"),
             phonon_threads=int(os.environ.get("PHONON_THREADS", "2")),
+            phonon_voices_dir=_path("PHONON_VOICES_DIR", "models/phonon-voices/voices"),
             max_chars=int(os.environ.get("MAX_CHARS", "200")),
             max_queue=int(os.environ.get("MAX_QUEUE", "30")),
             ignore_prefix=os.environ.get("IGNORE_PREFIX", ";"),

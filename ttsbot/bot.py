@@ -115,9 +115,11 @@ class TTSBot(discord.Client):
         phonon = None
         if self.cfg.phonon_enabled:
             try:
-                phonon = await asyncio.to_thread(PhononEngine, self.cfg.phonon_model, self.cfg.phonon_threads)
+                phonon = await asyncio.to_thread(
+                    PhononEngine, self.cfg.phonon_model, self.cfg.phonon_threads, self.cfg.phonon_voices_dir
+                )
             except Exception:
-                log.exception("Phonon을 불러오지 못했습니다. 포논 목소리는 인준(Edge)으로 대신 읽습니다.")
+                log.exception("Phonon을 불러오지 못했습니다. 로컬 목소리는 같은 성별의 Edge 목소리로 대신 읽습니다.")
         self.engine = RoutingEngine(edge, phonon)
         cache = AudioCache(self.cfg.cache_dir, self.cfg.cache_max_chars, self.cfg.cache_max_files)
         self.synth = Synthesizer(self.engine, cache, self.cfg.data_dir / "tmp")

@@ -68,15 +68,21 @@ python3.11 -m venv .venv
 
 ## 로컬 목소리 (Phonon)
 
-`/목소리`에 '포논 (남, 로컬 합성)'을 추가합니다. 인터넷 없이 돌고, i3-N300(4코어)에서 짧은 문장을 0.4초 안팎에 합성하며 RAM을 약 350MB 더 씁니다. 속도·높낮이 설정은 합성 뒤 FFmpeg로 적용합니다. 실패하면 인준(Edge)으로 대신 읽습니다.
+`/목소리`에 로컬 목소리 7개를 추가합니다: 모델 기본 목소리 '포논'과 [gradium/phonon-voices](https://huggingface.co/gradium/phonon-voices) 카탈로그의 예린·미진·혜선(여), 현우·진우·경민(남). 인터넷 없이 돌고, i3-N300(4코어)에서 짧은 문장을 0.4초 안팎에 합성하며 RAM을 약 350MB 더 씁니다. 속도·높낮이 설정은 합성 뒤 FFmpeg로 적용합니다. 실패하면 성별이 같은 Edge 목소리(선희·인준)로 대신 읽습니다.
 
 1. [모델 페이지](https://huggingface.co/gradium/phonon-40m-ko)에서 로그인하고 약관에 동의합니다. 모델 라이선스는 **CC BY-NC 4.0(비상업)** 입니다.
-2. 이 서버에서 `hf auth login`(Read 토큰)으로 로그인한 뒤 필요한 파일 4개(약 75MB)를 받습니다. `hf`는 `pip install huggingface_hub`로 설치합니다.
+2. 이 서버에서 `hf auth login`(Read 토큰)으로 로그인한 뒤 모델 파일 4개(약 75MB)와 목소리 파일 6개(각 256KB)를 받습니다. `hf`는 `pip install huggingface_hub`로 설치합니다. 목소리 카탈로그는 Apache-2.0입니다.
 
    ```bash
    hf download gradium/phonon-40m-ko model.q8.gguf default-voice.safetensors tokenizer.json config.json \
      --revision 465cbb073b089036a411a2b4884be569ef59cc3d --local-dir models/phonon-40m-ko
+   hf download gradium/phonon-voices \
+     voices/m53CDWnTOObw46D8.safetensors voices/H0WjBRkRqKpzxPh5.safetensors voices/HCTEsoihszkrGi2w.safetensors \
+     voices/6IV9sp4Tw1mEQxLL.safetensors voices/aQtjZAz2UFAnBlsT.safetensors voices/QXVwBfAKlTCQJyrp.safetensors \
+     --revision a0637bef1714e5a42545a52932fedd71ed9ed522 --local-dir models/phonon-voices
    ```
+
+   목소리 파일이 없으면 그 목소리만 Edge로 대신 읽습니다.
 
 3. `.env`에 `PHONON_ENABLED=true`를 넣고 봇을 다시 시작합니다.
 
@@ -98,4 +104,4 @@ python3.11 -m venv .venv
 
 ## 라이선스
 
-[MIT](LICENSE). 의존 패키지는 각자의 라이선스를 따릅니다 (edge-tts: LGPL-3.0, ptts: MIT/Apache-2.0, discord.py: MIT). 로컬 Phonon 모델(`gradium/phonon-40m-ko`)은 CC BY-NC 4.0이라 상업적으로 쓸 수 없습니다.
+[MIT](LICENSE). 의존 패키지는 각자의 라이선스를 따릅니다 (edge-tts: LGPL-3.0, ptts: MIT/Apache-2.0, discord.py: MIT). 로컬 Phonon 모델(`gradium/phonon-40m-ko`)은 CC BY-NC 4.0이라 상업적으로 쓸 수 없습니다. 목소리 카탈로그(`gradium/phonon-voices`)는 Apache-2.0입니다.
